@@ -3,7 +3,8 @@
 
 Everything the C grammar treats as optional goes away:
 
-* comments (``/* ... */`` and ``// ...``),
+* comments (``/* ... */`` and ``// ...``) -- all of them, a licence
+  notice included; their content is never looked at,
 * indentation, blank lines and every line break that is not needed to
   terminate a preprocessor directive, including the ``\\`` continuations
   of multi-line macros,
@@ -25,7 +26,7 @@ the same program.
 
 Usage::
 
-    minify_c.py INPUT [-o OUTPUT] [--keep-license] [--check] [--quiet]
+    minifyc.py INPUT [-o OUTPUT] [--check] [--quiet]
 
 Without ``-o`` the result goes to stdout.  ``--check`` (needs ``-o``)
 verifies that input and output have the same preprocessing tokens
@@ -155,16 +156,13 @@ def lex_token(src, i, header=False):
 def lex(src):
     """Split *src* into preprocessing tokens.
 
-    Returns ``(tokens, info)``.  Whitespace and comments are skipped but
-    leave a trace in Token.sol / Token.ws.  ``info`` holds the number of
-    comment bytes dropped and the text of a leading block comment (the
-    licence notice), if any.
+    Returns ``(tokens, comment_bytes)``.  Whitespace and comments are
+    skipped without being interpreted, but leave a trace in Token.sol /
+    Token.ws; ``comment_bytes`` is the size of the comments skipped.
     """
     n = len(src)
     tokens = []
     comment_bytes = 0
-    license_text = None
-    seen_token = False
     i = 0
     line = 1
     sol = True
@@ -210,8 +208,6 @@ def lex(src):
             end = src.find("*/", i + 2)
             if end < 0:
                 raise LexError("unterminated comment on line %d" % line)
-            if not seen_token and license_text is None:
-                license_text = src[i:end + 2]
             comment_bytes += end + 2 - i
             line += src.count("\n", i, end + 2)
             i = end + 2
@@ -234,7 +230,6 @@ def lex(src):
         kind, text, j = lex_token(src, i, want_header)
         want_header = False
         tokens.append(Token(kind, text, sol, ws, line))
-        seen_token = True
         if sol:
             in_directive = text == "#"
             depth = 0
@@ -244,7 +239,7 @@ def lex(src):
             want_header = True
         sol, ws = False, False
         i = j
-    return tokens, {"comment_bytes": comment_bytes, "license": license_text}
+    return tokens, comment_bytes
 
 
 def lex_simple(src):
@@ -358,12 +353,9 @@ def render(tokens):
     return text
 
 
-def minify(src, keep_license=False):
-    tokens, info = lex(src)
-    text = render(tokens)
-    if keep_license and info["license"]:
-        text = info["license"] + "\n" + text
-    return text, info
+def minify(src):
+    tokens, comment_bytes = lex(src)
+    return render(tokens), comment_bytes
 
 
 # ---------------------------------------------------------------------------
@@ -550,8 +542,6 @@ def main(argv=None):
                     "a single token.")
     ap.add_argument("input")
     ap.add_argument("-o", "--output", help="write here instead of stdout")
-    ap.add_argument("--keep-license", action="store_true",
-                    help="keep a leading block comment (the licence notice)")
     ap.add_argument("--check", action="store_true",
                     help="verify that the output has the same tokens as "
                          "the input (needs -o)")
@@ -565,7 +555,7 @@ def main(argv=None):
         data = f.read()
     src = data.decode("utf-8", "surrogateescape")
     try:
-        text, info = minify(src, args.keep_license)
+        text, comment_bytes = minify(src)
     except LexError as e:
         sys.exit("%s: %s" % (args.input, e))
     out = text.encode("utf-8", "surrogateescape")
@@ -582,7 +572,7 @@ def main(argv=None):
                          "%d comment bytes dropped\n"
                          % (args.input, len(data), len(out),
                             100.0 * len(out) / max(len(data), 1),
-                            info["comment_bytes"]))
+                            comment_bytes))
     if args.check and not check(args.input, args.output):
         sys.exit(1)
 
