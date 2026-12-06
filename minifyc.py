@@ -44,7 +44,6 @@ import shutil
 import string
 import subprocess
 import sys
-import tempfile
 
 DIGITS = frozenset("0123456789")
 IDENT_START = frozenset(string.ascii_letters + "_$")
@@ -437,25 +436,34 @@ def same_code(c_lines, b_lines):
     return code_of(c_lines) == code_of(b_lines)
 
 
+def clang_format_text(fmt, style_source, text):
+    """clang-format *text* with the configuration that applies to
+    *style_source*.
+
+    The text is fed through stdin and ``--assume-filename`` names the
+    input file, so ``--style=file`` looks for ``.clang-format`` next to
+    the input -- not next to wherever the output happens to live.
+    """
+    cmd = [fmt, "--style=file",
+           "--assume-filename=" + os.path.abspath(style_source)]
+    proc = subprocess.run(cmd, input=text.encode("utf-8", "surrogateescape"),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          check=True)
+    return proc.stdout.decode("utf-8", "surrogateescape")
+
+
 def format_report(fmt, original, minified):
     """Describe how clang-format(minified) differs from the input.
 
     The pass/fail criterion is that the restored file has exactly the
     tokens of the input; the line counts are for humans.
     """
-    with tempfile.TemporaryDirectory() as tmp:
-        restored = os.path.join(tmp, "restored.h")
-        formatted = os.path.join(tmp, "formatted.h")
-        for src, dst in ((minified, restored), (original, formatted)):
-            with open(dst, "wb") as f:
-                subprocess.run([fmt, "--style=file", src], stdout=f,
-                               check=True)
-        with open(original, "rb") as f:
-            a_text = f.read().decode("utf-8", "surrogateescape")
-        with open(formatted, "rb") as f:
-            c_text = f.read().decode("utf-8", "surrogateescape")
-        with open(restored, "rb") as f:
-            b_text = f.read().decode("utf-8", "surrogateescape")
+    with open(original, "rb") as f:
+        a_text = f.read().decode("utf-8", "surrogateescape")
+    with open(minified, "rb") as f:
+        m_text = f.read().decode("utf-8", "surrogateescape")
+    b_text = clang_format_text(fmt, original, m_text)
+    c_text = clang_format_text(fmt, original, a_text)
     a, c, b = a_text.splitlines(), c_text.splitlines(), b_text.splitlines()
 
     ta = [t.text for t in lex(a_text)[0]]
