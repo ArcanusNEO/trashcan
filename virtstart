@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+HERE="$(dirname "$(readlink -f "${0}")")"
+cd "$HERE" || exit 1
+
+[ -e freebsd.qcow2 ] || qemu-img create -f qcow2 -o preallocation=metadata,lazy_refcounts=on freebsd.qcow2 120G
+
+exec qemu-system-x86_64 \
+  -name freebsd \
+  -machine q35 \
+  -accel kvm \
+  -cpu host,+invtsc \
+  -smp 6,sockets=1,cores=6,threads=1 \
+  -m 8G \
+  -rtc base=utc,clock=host \
+  -object iothread,id=io0 \
+  -drive if=none,id=disk0,file=freebsd.qcow2,format=qcow2,cache=writeback,aio=io_uring,discard=unmap,detect-zeroes=unmap \
+  -device virtio-blk-pci,drive=disk0,iothread=io0 \
+  -netdev passt,id=net0,tcp-ports=7722:22 \
+  -device virtio-net-pci,netdev=net0 \
+  -audiodev pipewire,id=snd0 \
+  -device ich9-intel-hda \
+  -device hda-duplex,audiodev=snd0 \
+  -device qemu-xhci \
+  -device usb-tablet \
+  -device virtio-rng-pci \
+  -device virtio-balloon-pci,free-page-reporting=on \
+  -device virtio-vga \
+  -virtfs local,path="$HOME"/src,mount_tag=src,security_model=mapped-xattr \
+  -display sdl \
+  "$@"
