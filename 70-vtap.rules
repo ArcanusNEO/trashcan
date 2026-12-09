@@ -1,0 +1,1 @@
+KERNEL=="tap[0-9]*", GROUP="netdev", MODE="0660"
